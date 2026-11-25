@@ -38,6 +38,18 @@ query Rules($cursor: String) {
   }
 }`;
 
+// Loads every collection with its title, description, and product count so we can check for empty metadata.
+const COLLECTION_DETAIL_QUERY = `
+query Collections($cursor: String) {
+  collections(first: 50, after: $cursor) {
+    pageInfo { hasNextPage endCursor }
+    nodes {
+      id handle title descriptionHtml
+      productsCount { count }
+    }
+  }
+}`;
+
 export const statusQuery = (statuses) => statuses.map((s) => `status:${s}`).join(' OR ');
 
 export function loadAllProductsLight() {
@@ -46,6 +58,10 @@ export function loadAllProductsLight() {
 
 export function loadProductsDetailed(statuses = ['active']) {
   return paginate(DETAIL_QUERY, 'products', { q: statusQuery(statuses) });
+}
+
+export function loadAllCollections() {
+  return paginate(COLLECTION_DETAIL_QUERY, 'collections');
 }
 
 /** Tags that smart collections depend on: lowercased tag -> [collection titles]. */

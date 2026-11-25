@@ -172,6 +172,10 @@ export function adminOrderUrl(gid) {
   return `https://admin.shopify.com/store/${storeHandle()}/orders/${numericId(gid)}`;
 }
 
+export function adminCollectionUrl(gid) {
+  return `https://admin.shopify.com/store/${storeHandle()}/collections/${numericId(gid)}`;
+}
+
 /** Throws a ShopifyError if a mutation returned userErrors. */
 export function assertNoUserErrors(result, label) {
   const errs = result?.userErrors || [];

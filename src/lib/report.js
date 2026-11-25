@@ -163,6 +163,7 @@ function kpiGrid(k) {
     ['Refund rate', k.refundRate, `last ${k.periodDays ?? 30} days`],
     ['Cash on delivery', k.codShare, 'share of orders'],
     ['Live products', k.activeProducts, k.draftProducts != null ? `${k.draftProducts} drafts` : ''],
+    ['Collections', k.totalCollections, ''],
     ['Low stock', k.lowStockProducts, `${config.catalogue.lowStockThreshold} pieces or fewer`],
     ['Page load', k.avgLoadSeconds != null ? `${k.avgLoadSeconds}s` : undefined, 'mobile average'],
   ].filter(([, v]) => v !== undefined && v !== null && v !== '');

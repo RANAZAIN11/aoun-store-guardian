@@ -1,10 +1,10 @@
 import { config, currentSeason, oppositeSeason, seasonWords } from '../lib/config.js';
-import { adminProductUrl } from '../lib/shopify.js';
+import { adminProductUrl, adminCollectionUrl } from '../lib/shopify.js';
 import { issue, item } from '../lib/issues.js';
 import {
   loadAllProductsLight, loadProductsDetailed, isActive, ageDays, isCodeOnlyTitle,
   productTags, productAttributes, chartSizesFromHtml, offeredSizes, handleProblem,
-  isWrongTag, correctTag, productCode, buildSeo, cleanHandle,
+  isWrongTag, correctTag, productCode, buildSeo, cleanHandle, loadAllCollections,
 } from '../lib/products.js';
 
 const cat = config.catalogue;
@@ -240,6 +240,65 @@ export async function runCatalogue(ctx) {
       count: oldDrafts.length + tests.length,
     }));
   }
+
+  // 13. Duplicate products by SKU (same code sold as separate listings)
+  const skuMap = {};
+  for (const p of active) {
+    for (const v of (p.variants?.nodes || [])) {
+      const sku = (v.sku || '').trim();
+      if (!sku) continue;
+      if (!skuMap[sku]) skuMap[sku] = [];
+      skuMap[sku].push({ p, variant: v });
+    }
+  }
+  const dupSkuItems = [];
+  for (const [sku, entries] of Object.entries(skuMap)) {
+    if (entries.length <= 1) continue;
+    const productIds = [...new Set(entries.map((e) => e.p.id))];
+    if (productIds.length <= 1) continue; // same product, multiple sizes sharing a SKU — not a duplicate
+    for (const { p } of entries.filter((e, i, arr) => arr.findIndex((x) => x.p.id === e.p.id) === i)) {
+      const others = productIds.filter((id) => id !== p.id).map((id) => productCode(active.find((x) => x.id === id)));
+      dupSkuItems.push(pItem(p, `SKU "${sku}" also exists on: ${others.join(', ')}`, 'Archive or delete the duplicate listing — keep only one product per SKU', 'Product → Variants → SKU'));
+    }
+  }
+  if (dupSkuItems.length) {
+    issues.push(issue({
+      id: 'duplicate-skus', area: 'Catalogue', severity: 'warning', owner: 'Store team',
+      title: `${dupSkuItems.length} live products share a SKU with another product`,
+      why: 'The same SKU on two products causes inventory errors, duplicate reporting, and confuses order processing.',
+      fix: 'Archive the duplicate product (keep whichever has the most accurate stock and images). If the products are genuinely different, give them distinct SKUs.',
+      items: dupSkuItems,
+    }));
+  }
+
+  // 14. Collections with an empty title or no description
+  let collections = [];
+  try {
+    collections = await loadAllCollections();
+  } catch (err) {
+    console.warn('[catalogue] could not load collections:', err.message);
+  }
+
+  const colItem = (c, detail, fix, where) =>
+    item(c.id, c.title ? `"${c.title}" (/collections/${c.handle})` : `/collections/${c.handle} (no title)`,
+      { url: adminCollectionUrl(c.id), detail, fix, where });
+
+  const noTitle = collections.filter((c) => !c.title?.trim());
+  const noDesc = collections.filter((c) => c.title?.trim() && !c.descriptionHtml?.replace(/<[^>]+>/g, '').trim());
+  const colIssueItems = [
+    ...noTitle.map((c) => colItem(c, 'Collection has no title — it shows as blank in the navigation and on the page', 'Add a clear, customer-facing title (e.g. "New Arrival", "Winter Sale")', 'Collections → Title')),
+    ...noDesc.map((c) => colItem(c, `Collection "${c.title}" has no description`, 'Add 1–2 sentences about what this collection contains — helps SEO and customers', 'Collections → Description')),
+  ];
+  if (colIssueItems.length) {
+    issues.push(issue({
+      id: 'empty-collection-metadata', area: 'Collections', severity: 'warning', owner: 'Store team',
+      title: `${noTitle.length ? `${noTitle.length} collection${noTitle.length > 1 ? 's have' : ' has'} no title` : ''}${noTitle.length && noDesc.length ? '; ' : ''}${noDesc.length ? `${noDesc.length} collection${noDesc.length > 1 ? 's have' : ' has'} no description` : ''}`,
+      why: 'Collections without a title look blank in the navigation bar. Collections without a description miss an easy SEO opportunity — Google uses it as the page\'s snippet.',
+      fix: 'Open each collection in Shopify admin, add a clear title and a 1–2 sentence description.',
+      items: colIssueItems,
+    }));
+  }
+  ctx.kpis.totalCollections = collections.length;
 
   ctx.activeProducts = active; // shared with the storefront check (product sampling)
   return issues;
