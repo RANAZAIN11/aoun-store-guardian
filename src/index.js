@@ -88,7 +88,11 @@ async function main() {
   saveHistory(issues, date);
 
   console.log(`\n${subject}`);
-  for (const i of issues) console.log(` - [${i.severity}] ${i.title}`);
+  for (const i of issues) {
+    console.log(` - [${i.severity}] ${i.title}`);
+    // Details in the run log too, so a problem can be traced from the Actions page without the email.
+    for (const x of (i.items || []).slice(0, 10)) console.log(`     · ${x.label}${x.detail ? ` — ${x.detail}` : ''}${x.url ? ` (${x.url})` : ''}`);
+  }
 
   if (args.has('--no-email')) {
     console.log('\n--no-email: report written to reports/report.html');

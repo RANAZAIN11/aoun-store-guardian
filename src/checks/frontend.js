@@ -1,7 +1,7 @@
 import { chromium, devices } from 'playwright';
 import { config, currentSeason, oppositeSeason, seasonWords } from '../lib/config.js';
 import { issue, item } from '../lib/issues.js';
-import { normalizeSize } from '../lib/products.js';
+import { normalizeSize, isStdSize } from '../lib/products.js';
 
 const fe = config.frontend;
 
@@ -56,11 +56,15 @@ function collectPageFacts() {
   }
 
   // Size-chart columns: any table whose first row mentions "size"
+  // (header row, or the first column when the chart lists sizes downwards)
   const chart = [];
   document.querySelectorAll('table').forEach((t) => {
-    const first = t.querySelector('tr');
-    if (!first || !/size/i.test(first.innerText)) return;
-    first.querySelectorAll('th,td').forEach((c) => chart.push(c.innerText.trim()));
+    const rows = [...t.querySelectorAll('tr')];
+    const first = rows[0];
+    if (!first) return;
+    const firstCol = rows.map((r) => r.querySelector('th,td')?.innerText.trim() || '');
+    if (/size/i.test(first.innerText)) first.querySelectorAll('th,td').forEach((c) => chart.push(c.innerText.trim()));
+    if (/size/i.test(firstCol[0] || '')) firstCol.slice(1).forEach((c) => chart.push(c));
   });
 
   const perf = performance.getEntriesByType('resource').reduce((s, r) => s + (r.transferSize || 0), 0)
@@ -295,10 +299,10 @@ export async function runFrontend(ctx) {
   // 10. Size chart vs sizes on sale (as the customer sees it)
   const sizeGaps = [];
   for (const r of ok.filter((x) => x.product)) {
-    const offered = r.facts.sizes.map(normalizeSize);
-    const chart = r.facts.chart.map((c) => normalizeSize(c)).filter((c) => /^(XXS|XS|S|M|L|XL|XXL|XXXL)$/.test(c));
+    const offered = [...new Set(r.facts.sizes.map(normalizeSize))];
+    const chart = [...new Set(r.facts.chart.filter(isStdSize).map(normalizeSize))];
     if (!offered.length || !chart.length) continue;
-    const missing = offered.filter((s) => !chart.includes(s));
+    const missing = offered.filter((s) => isStdSize(s) && !chart.includes(s));
     if (missing.length) sizeGaps.push(item(r.url, r.label, { url: r.url, detail: `Sells ${offered.join(' / ')} but chart shows only ${[...new Set(chart)].join(' / ')}`, fix: `Add ${missing.join(' and ')} to the size chart` }));
   }
   // Skip when the catalogue check already reported the same root cause from the product data.

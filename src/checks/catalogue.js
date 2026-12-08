@@ -3,7 +3,7 @@ import { adminProductUrl, adminCollectionUrl } from '../lib/shopify.js';
 import { issue, item } from '../lib/issues.js';
 import {
   loadAllProductsLight, loadProductsDetailed, isActive, ageDays, isCodeOnlyTitle,
-  productTags, productAttributes, chartSizesFromHtml, offeredSizes, handleProblem,
+  productTags, productAttributes, chartSizesFromHtml, offeredSizes, isStdSize, handleProblem,
   isWrongTag, correctTag, productCode, buildSeo, cleanHandle, loadAllCollections,
 } from '../lib/products.js';
 
@@ -76,7 +76,7 @@ export async function runCatalogue(ctx) {
     const chart = chartSizesFromHtml(p.descriptionHtml);
     const offered = offeredSizes(p);
     if (!chart.length || !offered.length) continue;
-    const missing = offered.filter((s) => !chart.includes(s));
+    const missing = offered.filter((s) => isStdSize(s) && !chart.includes(s));
     if (missing.length) sizeIssues.push(pItem(p, `Sells ${offered.join(' / ')} but the size chart only has ${chart.join(' / ')}`, `Add ${missing.join(' and ')} column${missing.length > 1 ? 's' : ''} to the size chart`, 'Product → Description → size chart table'));
   }
   if (sizeIssues.length) {

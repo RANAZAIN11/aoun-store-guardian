@@ -7,7 +7,12 @@ on:
     # cron is often hours late. This backup fires at 10:37 AM PKT
     # (05:37 UTC) and skips itself if today's report already went out.
     - cron: "37 5 * * *"
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      send_email:
+        description: "Email the report (turn off for a test run)"
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -79,7 +84,8 @@ jobs:
           MAIL_FROM: ${{ secrets.MAIL_FROM }}
           MAIL_TO: ${{ secrets.MAIL_TO }}
           MAIL_CC: ${{ secrets.MAIL_CC }}
-        run: npm run report
+          NO_EMAIL: ${{ github.event_name == 'workflow_dispatch' && inputs.send_email == false && '--no-email' || '' }}
+        run: npm run report -- $NO_EMAIL
 
       - name: Save report files
         if: always()

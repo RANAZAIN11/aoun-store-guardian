@@ -192,25 +192,48 @@ export function buildSeo(p) {
 
 // ---------- sizes ----------
 
+// Built-in spellings so "Small", "S", "SM", "Sml" … all count as the same size. config.catalogue.sizeMap
+// can add more (or override). Keys are compared lower-case with spaces/dots/dashes/underscores removed.
+const SIZE_ALIASES = {
+  xxs: 'XXS', '2xs': 'XXS', xxsmall: 'XXS', extraextrasmall: 'XXS',
+  xs: 'XS', xsmall: 'XS', extrasmall: 'XS', xsml: 'XS',
+  s: 'S', sm: 'S', sml: 'S', small: 'S',
+  m: 'M', md: 'M', med: 'M', medium: 'M', mediam: 'M', meduim: 'M',
+  l: 'L', lg: 'L', lrg: 'L', large: 'L', larg: 'L',
+  xl: 'XL', '1xl': 'XL', xlarge: 'XL', extralarge: 'XL', xlrg: 'XL',
+  xxl: 'XXL', '2xl': 'XXL', xxlarge: 'XXL', extraextralarge: 'XXL', doublexl: 'XXL', '2x': 'XXL',
+  xxxl: 'XXXL', '3xl': 'XXXL', xxxlarge: 'XXXL', triplexl: 'XXXL', '3x': 'XXXL',
+};
+const sizeKey = (v) => String(v || '').toLowerCase().replace(/\(.*?\)/g, ' ').replace(/[\s._\-]+/g, '').trim();
+const CONFIG_SIZES = Object.fromEntries(Object.entries(cat.sizeMap || {}).map(([k, v]) => [sizeKey(k), v]));
+
 export function normalizeSize(label) {
-  const k = String(label || '').toLowerCase().replace(/\(.*?\)/g, '').trim();
-  return cat.sizeMap[k] || k.toUpperCase();
+  const raw = String(label || '').replace(/\(.*?\)/g, ' ').trim();
+  const k = sizeKey(raw);
+  if (CONFIG_SIZES[k]) return CONFIG_SIZES[k];
+  if (SIZE_ALIASES[k]) return SIZE_ALIASES[k];
+  // "S (Small)" / "Small - S" / "S/Small": use the first word that is a known size.
+  for (const w of raw.toLowerCase().split(/[\s/|,\-]+/)) if (SIZE_ALIASES[sizeKey(w)]) return SIZE_ALIASES[sizeKey(w)];
+  return raw.replace(/\s+/g, ' ').toUpperCase();
 }
 
-const SIZE_TOKEN = /^(XXS|XS|S|M|L|XL|XXL|XXXL|2XL|3XL)$/i;
+const STD_SIZES = new Set(['XXS', 'XS', 'S', 'M', 'L', 'XL', 'XXL', 'XXXL']);
+/** True when a label (any spelling: "Small", "S", "x-large"…) is a standard letter size. */
+export const isStdSize = (label) => STD_SIZES.has(normalizeSize(label));
 
-/** Size columns found in size-chart tables inside an HTML string (e.g. product description). */
+const cellText = (c) => c.replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+
+/** Size columns found in size-chart tables inside an HTML string (e.g. product description).
+ *  Reads the header row; if the chart is laid out the other way (sizes down the first column), reads that. */
 export function chartSizesFromHtml(html) {
   const sizes = new Set();
   const tables = String(html || '').match(/<table[\s\S]*?<\/table>/gi) || [];
   for (const t of tables) {
-    const firstRow = (t.match(/<tr[\s\S]*?<\/tr>/i) || [''])[0];
-    const cells = (firstRow.match(/<t[hd][^>]*>[\s\S]*?<\/t[hd]>/gi) || [])
-      .map((c) => c.replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').trim());
-    for (const c of cells) {
-      const token = c.replace(/\(.*?\)/g, '').trim();
-      if (SIZE_TOKEN.test(token)) sizes.add(normalizeSize(token));
-    }
+    const rows = (t.match(/<tr[\s\S]*?<\/tr>/gi) || []).map((r) => (r.match(/<t[hd][^>]*>[\s\S]*?<\/t[hd]>/gi) || []).map(cellText));
+    if (!rows.length) continue;
+    let found = rows[0].filter(isStdSize);
+    if (!found.length) found = rows.map((r) => r[0] || '').filter(isStdSize);
+    found.forEach((c) => sizes.add(normalizeSize(c)));
   }
   return [...sizes];
 }
@@ -218,7 +241,7 @@ export function chartSizesFromHtml(html) {
 export function offeredSizes(p) {
   const opt = (p.options || []).find((o) => /size/i.test(o.name));
   if (!opt) return [];
-  return (opt.optionValues || []).map((v) => normalizeSize(v.name));
+  return [...new Set((opt.optionValues || []).map((v) => normalizeSize(v.name)))];
 }
 
 // ---------- handles ----------
