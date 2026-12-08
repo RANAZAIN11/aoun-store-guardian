@@ -92,17 +92,25 @@ function hostIgnored(url) {
   } catch { return true; }
 }
 
-async function inspect(context, label, url) {
+// Console lines that are not real errors: some apps print invisible "%c" lines (font-size:0;
+// color:transparent) to detect DevTools, and Shopify throttling (HTTP 429) is about the checker, not shoppers.
+const NOISE = [/^%c/, /font-size:\s*0;?\s*color:\s*transparent/i, /status of 429/];
+const isNoise = (t) => NOISE.some((re) => re.test(t));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function inspectOnce(context, label, url) {
   const page = await context.newPage();
   const consoleErrors = [];
   const failed = [];
-  page.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(m.text().slice(0, 200)); });
-  page.on('pageerror', (e) => consoleErrors.push(`JS error: ${e.message.slice(0, 200)}`));
+  let rateLimited = false;
+  page.on('console', (m) => { if (m.type() === 'error' && !isNoise(m.text())) consoleErrors.push(m.text().slice(0, 200)); });
+  page.on('pageerror', (e) => { if (!isNoise(e.message)) consoleErrors.push(`JS error: ${e.message.slice(0, 200)}`); });
   page.on('requestfailed', (r) => {
     const err = r.failure()?.errorText || '';
     if (!/ERR_ABORTED|NS_BINDING_ABORTED/i.test(err) && !hostIgnored(r.url())) failed.push(`${err} ${r.url()}`.slice(0, 220));
   });
   page.on('response', (r) => {
+    if (r.status() === 429) { rateLimited = true; return; }
     if (r.status() >= 400 && !hostIgnored(r.url()) && r.url() !== url) failed.push(`HTTP ${r.status()} ${r.url()}`.slice(0, 220));
   });
 
@@ -119,11 +127,27 @@ async function inspect(context, label, url) {
   const loadMs = Date.now() - t0;
 
   let facts = null;
-  if (!error) {
+  if (!error && status !== 429) {
     await autoScroll(page).catch(() => {});
     facts = await page.evaluate(collectPageFacts).catch((e) => { error = e.message; return null; });
   }
-  return { label, url, status, error, loadMs, consoleErrors, failed: [...new Set(failed)], facts, page };
+  return { label, url, status, error, loadMs, consoleErrors, failed: [...new Set(failed)], facts, page, rateLimited };
+}
+
+/** Visit a page; if Shopify throttled us (HTTP 429), wait and try again so throttling is never reported as a site fault. */
+async function inspect(context, label, url) {
+  const waits = fe.rateLimitRetryWaitsMs || [20000, 45000];
+  let r = await inspectOnce(context, label, url);
+  for (const w of waits) {
+    if (!r.rateLimited) break;
+    await r.page.close().catch(() => {});
+    console.log(`[frontend] ${label}: store is throttling the checker (HTTP 429), retrying in ${w / 1000}s`);
+    await sleep(w);
+    r = await inspectOnce(context, label, url);
+  }
+  // Still throttled: the errors on this page are side effects of the 429s, not real site problems.
+  if (r.rateLimited) return { ...r, throttled: true, consoleErrors: [], failed: [], error: r.status === 429 ? null : r.error, facts: r.status === 429 ? null : r.facts };
+  return r;
 }
 
 export async function runFrontend(ctx) {
@@ -143,7 +167,8 @@ export async function runFrontend(ctx) {
 
   const results = [];
   try {
-    for (const t of targets) results.push({ ...(await inspect(context, t.label, t.url)), product: false });
+    const pause = () => sleep(fe.pauseBetweenPagesMs ?? 2500);
+    for (const t of targets) { results.push({ ...(await inspect(context, t.label, t.url)), product: false }); await pause(); }
 
     // No API? Fall back to product links found on the homepage.
     if (!products.length) {
@@ -153,7 +178,7 @@ export async function runFrontend(ctx) {
         links.slice(0, fe.sampleProducts).forEach((u) => products.push({ label: `Product ${u.split('/').pop()}`, url: u, product: true }));
       }
     }
-    for (const t of products) results.push({ ...(await inspect(context, t.label, t.url)), product: true });
+    for (const t of products) { results.push({ ...(await inspect(context, t.label, t.url)), product: true }); await pause(); }
 
     // Mobile screenshot of the homepage for the email (and the optional AI review).
     const home = results.find((r) => r.label === 'Homepage' && r.facts);
@@ -170,7 +195,9 @@ export async function runFrontend(ctx) {
   ctx.kpis.avgLoadSeconds = ok.length ? (ok.reduce((s, r) => s + r.loadMs, 0) / ok.length / 1000).toFixed(1) : '–';
 
   // 1. Pages down
-  const down = results.filter((r) => r.error || r.status >= 400);
+  const throttled = results.filter((r) => r.throttled && !r.facts);
+  if (throttled.length) ctx.notes.push(`${throttled.length} page(s) could not be checked because Shopify was throttling the checker (HTTP 429): ${throttled.map((r) => r.label).join(', ')}. This is not something shoppers see.`);
+  const down = results.filter((r) => !r.throttled && (r.error || r.status >= 400));
   if (down.length) {
     issues.push(issue({
       id: 'pages-down', area: 'Storefront', severity: 'critical', owner: 'Developer',
